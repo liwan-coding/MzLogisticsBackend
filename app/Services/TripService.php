@@ -74,7 +74,14 @@ class TripService
             ]);
         }
 
-        if ($truck->tripLoadTons() + 0.0001 < (float) $trip->planned_quantity) {
+        $plannedWeight = $trip->plannedWeightTons();
+        if ($plannedWeight === null) {
+            throw ValidationException::withMessages([
+                'truck_id' => ['The shipment must have a positive total weight and quantity to calculate the trip payload.'],
+            ]);
+        }
+
+        if ($truck->tripLoadTons() + 0.0001 < $plannedWeight) {
             throw ValidationException::withMessages([
                 'truck_id' => ['This truck trip load limit is below the planned trip quantity.'],
             ]);
