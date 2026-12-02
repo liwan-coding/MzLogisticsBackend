@@ -27,6 +27,7 @@ class DriverRegistrationTest extends TestCase
         parent::setUp();
         $this->seed(RolePermissionSeeder::class);
         config([
+            'mz.driver_registration.test_code' => '',
             'mz.whatsapp.driver_invite_enabled' => true,
             'mz.whatsapp.api_url' => 'https://whatsapp.test/messages',
             'mz.whatsapp.api_token' => 'test-token',
@@ -88,6 +89,54 @@ class DriverRegistrationTest extends TestCase
         $this->assertDatabaseMissing('users', ['phone' => '+968'.self::PHONE]);
         $this->travel(61)->seconds();
         $this->verify($this->requestCode())->assertCreated();
+    }
+
+    public function test_fixed_test_code_requires_a_request_and_skips_whatsapp(): void
+    {
+        Http::fake();
+        config([
+            'cache.default' => 'database',
+            'mz.driver_registration.test_code' => '123456',
+        ]);
+
+        $this->verify('123456')->assertUnprocessable()->assertJsonValidationErrors('code');
+        $this->postJson('/api/v1/auth/register/driver/code', ['phone' => self::PHONE])
+            ->assertStatus(202)->assertJsonMissingPath('data.code');
+        $this->verify('654321')->assertUnprocessable()->assertJsonValidationErrors('code');
+        $this->verify('123456')->assertCreated()
+            ->assertJsonPath('data.status', 'pending')
+            ->assertJsonMissingPath('data.token');
+
+        Http::assertNothingSent();
+    }
+
+    public function test_disabling_the_test_setting_invalidates_an_existing_test_code(): void
+    {
+        Http::fake();
+        config(['mz.driver_registration.test_code' => '123456']);
+        $this->postJson('/api/v1/auth/register/driver/code', ['phone' => self::PHONE])->assertStatus(202);
+
+        config(['mz.driver_registration.test_code' => '']);
+        $this->verify('123456')->assertUnprocessable()->assertJsonValidationErrors('code');
+        $this->assertDatabaseMissing('users', ['phone' => '+968'.self::PHONE]);
+
+        Http::assertNothingSent();
+    }
+
+    public function test_production_ignores_the_test_setting_and_rejects_cached_test_codes(): void
+    {
+        Http::fake(['https://whatsapp.test/messages' => Http::response([], 503)]);
+        config(['mz.driver_registration.test_code' => '123456']);
+        $this->postJson('/api/v1/auth/register/driver/code', ['phone' => self::PHONE])->assertStatus(202);
+
+        $this->app->instance('env', 'production');
+        $this->verify('123456')->assertUnprocessable()->assertJsonValidationErrors('code');
+        $this->travel(61)->seconds();
+        $this->postJson('/api/v1/auth/register/driver/code', ['phone' => self::PHONE])
+            ->assertUnprocessable()->assertJsonPath('errors.phone.0', __('driver_registration.delivery', [], 'en'));
+
+        Http::assertSentCount(1);
+        $this->assertDatabaseMissing('users', ['phone' => '+968'.self::PHONE]);
     }
 
     public function test_registration_code_expires_and_a_resend_replaces_the_previous_code(): void

@@ -23,6 +23,9 @@ return [
         'technical_email_domain' => env('DRIVER_TECHNICAL_EMAIL_DOMAIN', 'drivers.mz.local'),
         'import_max_rows' => (int) env('DRIVER_IMPORT_MAX_ROWS', 200),
     ],
+    'driver_registration' => [
+        'test_code' => (string) env('MZ_DRIVER_REGISTRATION_TEST_CODE', ''),
+    ],
     'fleet_import_max_rows' => (int) env('FLEET_IMPORT_MAX_ROWS', 200),
     'whatsapp' => [
         'driver_invite_enabled' => filter_var(env('WHATSAPP_DRIVER_INVITE_ENABLED', false), FILTER_VALIDATE_BOOLEAN),

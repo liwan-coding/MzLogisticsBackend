@@ -24,20 +24,26 @@ class DriverRegistrationService
                 $this->fail('phone', 'wait', $locale);
             }
 
-            $previousHash = Cache::get($key)['hash'] ?? null;
-            do {
-                $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-                $hash = $this->codeHash($phone, $code);
-            } while ($hash === $previousHash);
-            if (! $this->whatsapp->sendRegistrationCode($phone, $code, $locale)) {
-                $this->fail('phone', 'delivery', $locale);
+            $testCode = $this->testCode();
+            if ($testCode !== null) {
+                $hash = $this->codeHash($phone, $testCode);
+            } else {
+                $previousHash = Cache::get($key)['hash'] ?? null;
+                do {
+                    $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+                    $hash = $this->codeHash($phone, $code);
+                } while ($hash === $previousHash);
+                if (! $this->whatsapp->sendRegistrationCode($phone, $code, $locale)) {
+                    $this->fail('phone', 'delivery', $locale);
+                }
             }
 
             $expires = now()->addMinutes(10);
             Cache::put($key, [
                 'hash' => $hash,
+                'test' => $testCode !== null,
                 'attempts' => 0,
-                'expires' => $expires,
+                'expires_at' => $expires->timestamp,
             ], $expires);
         });
     }
@@ -46,15 +52,23 @@ class DriverRegistrationService
     {
         $this->withChallenge($phoneInput, $locale, function (string $phone, string $key) use ($code, $name, $password, $locale): void {
             $challenge = Cache::get($key);
-            if ($challenge === null) {
+            $secondsRemaining = ($challenge['expires_at'] ?? 0) - now()->timestamp;
+            if ($secondsRemaining <= 0) {
                 $this->fail('code', 'invalid', $locale);
+            }
+            if ($challenge['test'] ?? false) {
+                $testCode = $this->testCode();
+                if ($testCode === null || ! hash_equals($challenge['hash'], $this->codeHash($phone, $testCode))) {
+                    Cache::forget($key);
+                    $this->fail('code', 'invalid', $locale);
+                }
             }
             if ($challenge['attempts'] >= 5) {
                 $this->fail('code', 'locked', $locale);
             }
             if (! hash_equals($challenge['hash'], $this->codeHash($phone, $code))) {
                 $challenge['attempts']++;
-                Cache::put($key, $challenge, $challenge['expires']);
+                Cache::put($key, $challenge, $secondsRemaining);
                 $this->fail('code', $challenge['attempts'] >= 5 ? 'locked' : 'invalid', $locale);
             }
 
@@ -81,6 +95,15 @@ class DriverRegistrationService
     private function codeHash(string $phone, string $code): string
     {
         return hash_hmac('sha256', $phone.'|'.$code, (string) config('app.key'));
+    }
+
+    private function testCode(): ?string
+    {
+        $code = (string) config('mz.driver_registration.test_code');
+
+        return app()->environment('local', 'testing') && preg_match('/^[0-9]{6}$/D', $code) === 1
+            ? $code
+            : null;
     }
 
     private function fail(string $field, string $message, string $locale): never
