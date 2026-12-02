@@ -153,6 +153,26 @@ class TruckTypeManagementTest extends TestCase
         ], ['Accept' => 'application/json'])->assertForbidden();
     }
 
+    public function test_photo_upload_errors_explain_the_server_file_limit(): void
+    {
+        $this->actingAs($this->makeAdmin(), 'sanctum')->post('/api/v1/truck-types', [
+            'code' => 'heavy_haul',
+            'name' => 'Heavy haul',
+            'name_ar' => 'Heavy haul',
+            'photo' => new UploadedFile('', 'truck.png', 'image/png', UPLOAD_ERR_INI_SIZE, true),
+        ], ['Accept' => 'application/json'])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.photo.0', __('truck_types.photo_upload_size', [], 'en'));
+
+        $type = TruckType::query()->where('code', 'flatbed')->firstOrFail();
+        $this->post('/api/v1/truck-types/'.$type->id, [
+            '_method' => 'PATCH',
+            'photo' => new UploadedFile('', 'truck.png', 'image/png', UPLOAD_ERR_INI_SIZE, true),
+        ], ['Accept' => 'application/json', 'Accept-Language' => 'ar'])
+            ->assertUnprocessable()
+            ->assertJsonPath('errors.photo.0', __('truck_types.photo_upload_size', [], 'ar'));
+    }
+
     public function test_provider_can_add_a_company_truck_type_and_see_it_in_catalog(): void
     {
         $provider = $this->makeProvider();

@@ -19,6 +19,11 @@ class UpdateTruckTypeRequest extends FormRequest
                 || ($user->isPlatform() && $user->hasRole(StaffRoles::SUPER_ADMIN)));
     }
 
+    public function messages(): array
+    {
+        return ['photo.uploaded' => TruckTypePhoto::uploadErrorMessage($this)];
+    }
+
     /**
      * @return array<string, mixed>
      */
