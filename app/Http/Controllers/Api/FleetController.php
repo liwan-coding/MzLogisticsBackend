@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Enums\DriverRegistrationStatus;
 use App\Enums\DriverStatus;
 use App\Enums\EquipmentStatus;
 use App\Enums\OrganizationType;
@@ -175,6 +176,14 @@ class FleetController extends Controller
             ->when($request->filled('status'), function ($q) use ($request) {
                 $q->whereHas('driverProfile', fn ($profile) => $profile->where('status', $request->string('status')));
             })
+            ->when($request->filled('registration_status'), function ($q) use ($request) {
+                $q->whereHas('driverProfile', fn ($profile) => $profile->where('registration_status', $request->string('registration_status')));
+            })
+            ->when($request->boolean('exclude_unapproved'), function ($q) {
+                $q->whereDoesntHave('driverProfile', fn ($profile) => $profile->whereIn('registration_status', [
+                    DriverRegistrationStatus::Pending, DriverRegistrationStatus::Rejected,
+                ]));
+            })
             ->latest()
             ->paginate((int) $request->integer('per_page', 15));
 
@@ -229,6 +238,18 @@ class FleetController extends Controller
         $this->authorizePermission($request, Permissions::DRIVERS_MANAGE);
 
         return $import->templateDownload();
+    }
+
+    public function reviewDriverRegistration(Request $request, User $driver, DriverProvisioningService $provisioning): JsonResponse
+    {
+        $this->authorizePermission($request, Permissions::DRIVERS_MANAGE);
+        abort_unless($request->user()->isPlatform(), 403);
+        $data = $request->validate([
+            'decision' => ['required', Rule::in([DriverRegistrationStatus::Approved->value, DriverRegistrationStatus::Rejected->value])],
+        ]);
+        $driver = $provisioning->reviewRegistration($request->user(), $driver, DriverRegistrationStatus::from($data['decision']));
+
+        return ApiResponse::success(UserResource::make($driver), 'Registration reviewed.');
     }
 
     public function importDrivers(Request $request, DriverImportService $import): JsonResponse

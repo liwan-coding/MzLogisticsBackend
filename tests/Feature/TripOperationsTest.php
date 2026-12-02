@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\AccountType;
+use App\Enums\DriverStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Enums\OrganizationStatus;
@@ -13,6 +14,7 @@ use App\Models\Invoice;
 use App\Models\Organization;
 use App\Models\Trip;
 use App\Models\User;
+use App\Services\DriverProvisioningService;
 use App\Support\StaffRoles;
 use Database\Seeders\PaymentMethodSeeder;
 use Database\Seeders\RolePermissionSeeder;
@@ -151,6 +153,31 @@ class TripOperationsTest extends TestCase
             'departure_time' => '10:00',
             'driver_pay_amount' => 12,
         ])->assertOk();
+    }
+
+    public function test_platform_driver_registration_must_be_approved_before_assignment(): void
+    {
+        [$customer, $admin] = $this->makeActors();
+        $tripId = $this->acceptedPlatformTrip($customer, $admin);
+        app(DriverProvisioningService::class)->registerForReview('New driver', '+96899331132', 'Password123!', 'en');
+        $driver = User::query()->where('phone', '+96899331132')->sole();
+        $driver->driverProfile->update(['status' => DriverStatus::Available]);
+        $truckId = $this->actingAs($admin, 'sanctum')->postJson('/api/v1/trucks', [
+            'plate_number' => 'MX 4426',
+            'type' => TruckType::Flatbed->value,
+            'capacity_tons' => 40,
+        ])->assertCreated()->json('data.id');
+
+        $assignment = [
+            'truck_id' => $truckId,
+            'driver_id' => $driver->id,
+            'departure_time' => '10:00',
+            'driver_pay_amount' => 12,
+        ];
+        $this->postJson("/api/v1/trips/{$tripId}/assign", $assignment)
+            ->assertUnprocessable()->assertJsonValidationErrors('driver_id');
+        $this->patchJson('/api/v1/drivers/'.$driver->id.'/registration', ['decision' => 'approved'])->assertOk();
+        $this->postJson("/api/v1/trips/{$tripId}/assign", $assignment)->assertOk();
     }
 
     public function test_cancelled_trip_rejects_operation_log_edits(): void

@@ -13,20 +13,30 @@ class WhatsAppDriverInviteSender implements DriverInviteSender
 {
     public function send(User $driver, string $activationCode): bool
     {
+        $display = strlen($activationCode) === 6
+            ? substr($activationCode, 0, 3).' '.substr($activationCode, 3)
+            : $activationCode;
+        $message = 'تم إنشاء حسابك في MoveX. افتح التطبيق، أدخل رقم جوالك ورمز التفعيل: '.$display.'، ثم عيّن كلمة المرور.';
+
+        return $this->deliver((string) $driver->phone, $message, $driver->id);
+    }
+
+    public function sendRegistrationCode(string $phone, string $code, string $locale): bool
+    {
+        return $this->deliver($phone, __('driver_registration.whatsapp', ['code' => $code], $locale));
+    }
+
+    private function deliver(string $phone, string $message, ?int $driverId = null): bool
+    {
         if (! filter_var(config('mz.whatsapp.driver_invite_enabled'), FILTER_VALIDATE_BOOLEAN)) {
             return false;
         }
 
         $url = trim((string) config('mz.whatsapp.api_url'));
         $token = trim((string) config('mz.whatsapp.api_token'));
-        if ($url === '' || $token === '' || blank($driver->phone)) {
+        if ($url === '' || $token === '' || blank($phone)) {
             return false;
         }
-
-        $display = strlen($activationCode) === 6
-            ? substr($activationCode, 0, 3).' '.substr($activationCode, 3)
-            : $activationCode;
-        $message = 'تم إنشاء حسابك في MoveX. افتح التطبيق، أدخل رقم جوالك ورمز التفعيل: '.$display.'، ثم عيّن كلمة المرور.';
 
         try {
             $response = Http::withToken($token)
@@ -34,7 +44,7 @@ class WhatsAppDriverInviteSender implements DriverInviteSender
                 ->asJson()
                 ->timeout(10)
                 ->post($url, [
-                    'to' => PhoneNumber::digits((string) $driver->phone),
+                    'to' => PhoneNumber::digits($phone),
                     'from' => config('mz.whatsapp.from'),
                     'message' => $message,
                 ]);
@@ -44,13 +54,13 @@ class WhatsAppDriverInviteSender implements DriverInviteSender
             }
 
             Log::warning('Driver WhatsApp invite failed.', [
-                'driver_id' => $driver->id,
+                'driver_id' => $driverId,
                 'status' => $response->status(),
             ]);
         } catch (Throwable $exception) {
             Log::warning('Driver WhatsApp invite exception.', [
-                'driver_id' => $driver->id,
-                'error' => $exception->getMessage(),
+                'driver_id' => $driverId,
+                'error_type' => get_class($exception),
             ]);
         }
 

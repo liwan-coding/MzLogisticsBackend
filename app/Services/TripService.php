@@ -62,7 +62,7 @@ class TripService
             ->findOrFail($payload['driver_id']);
 
         $profile = $driver->driverProfile;
-        if (! $profile || $profile->status === DriverStatus::Inactive) {
+        if (! $profile || $profile->status === DriverStatus::Inactive || $profile->requiresRegistrationApproval()) {
             throw ValidationException::withMessages([
                 'driver_id' => ['The selected driver is not available.'],
             ]);

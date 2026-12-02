@@ -40,6 +40,8 @@ Route::prefix('v1')->group(function (): void {
     Route::prefix('auth')->group(function (): void {
         Route::post('/register/customer', [AuthController::class, 'registerCustomer']);
         Route::post('/register/provider', [AuthController::class, 'registerProvider']);
+        Route::post('/register/driver/code', [AuthController::class, 'requestDriverRegistrationCode'])->middleware('throttle:10,1');
+        Route::post('/register/driver/verify', [AuthController::class, 'verifyDriverRegistration'])->middleware('throttle:15,1');
         Route::post('/login', [AuthController::class, 'login']);
         Route::post('/driver/activate', [AuthController::class, 'activateDriver'])->middleware('throttle:10,1');
         Route::post('/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:5,1');
@@ -126,6 +128,7 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/drivers/import-template', [FleetController::class, 'importTemplate']);
         Route::post('/drivers/import', [FleetController::class, 'importDrivers']);
         Route::put('/drivers/{driver}', [FleetController::class, 'updateDriver']);
+        Route::patch('/drivers/{driver}/registration', [FleetController::class, 'reviewDriverRegistration']);
         Route::post('/drivers/{driver}/resend-invite', [FleetController::class, 'resendInvite']);
         Route::post('/drivers/{driver}/documents', [DocumentController::class, 'storeForDriver']);
 
