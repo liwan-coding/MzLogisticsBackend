@@ -47,15 +47,30 @@ class OfferSelectionModeTest extends TestCase
         $this->assertSame('customer', $this->actingAs($customer, 'sanctum')->getJson("/api/v1/shipments/{$shipmentId}")->json('data.offer_selection_mode'));
         $this->assertSame('admin', $this->actingAs($customer, 'sanctum')->getJson("/api/v1/shipments/{$defaultShipmentId}")->json('data.offer_selection_mode'));
 
-        Organization::query()->whereKey($provider->organization_id)->update(['name_ar' => 'Fast Haul Arabic']);
+        $arabicName = 'النقل السريع';
+        Organization::query()->whereKey($provider->organization_id)->update(['name_ar' => $arabicName]);
         $quotation = $this->submitQuotation($provider, $shipmentId, 500);
         $quotationId = $quotation['id'];
+        $this->assertArrayNotHasKey('provider', $quotation);
+        $this->actingAs($provider, 'sanctum')->getJson("/api/v1/quotations/{$quotationId}")
+            ->assertOk()
+            ->assertJsonPath('data.reference', $quotation['reference'])
+            ->assertJsonMissingPath('data.provider');
+        $this->getJson('/api/v1/quotations?search='.urlencode('Fast Haul'))
+            ->assertOk()->assertJsonCount(0, 'data');
+
         $otherProvider = $this->makeProvider('Second Haul', 'second@example.com');
         $otherQuotation = $this->submitQuotation($otherProvider, $shipmentId, 450);
-        $this->actingAs($admin, 'sanctum')->getJson("/api/v1/quotations/{$quotationId}")
+        $operations = User::factory()->create(['user_type' => UserType::Platform]);
+        $operations->assignRole('Operations Manager');
+        $this->actingAs($operations, 'sanctum')->getJson("/api/v1/quotations/{$quotationId}")
             ->assertOk()
             ->assertJsonPath('data.provider.name', 'Fast Haul')
-            ->assertJsonPath('data.provider.name_ar', 'Fast Haul Arabic');
+            ->assertJsonPath('data.provider.name_ar', $arabicName);
+        $this->getJson('/api/v1/quotations?search='.urlencode($arabicName))
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $quotationId)
+            ->assertJsonPath('data.0.provider.name_ar', $arabicName);
         $this->actingAs($admin, 'sanctum')->getJson('/api/v1/quotations/'.$otherQuotation['id'])
             ->assertOk()
             ->assertJsonPath('data.provider.name', 'Second Haul');
@@ -70,6 +85,8 @@ class OfferSelectionModeTest extends TestCase
             $this->assertArrayNotHasKey('provider', $shown);
         }
         $this->getJson("/api/v1/quotations/{$quotationId}")->assertOk()->assertJsonMissingPath('data.provider');
+        $this->getJson('/api/v1/quotations?search='.urlencode($arabicName))
+            ->assertOk()->assertJsonCount(0, 'data');
 
         $accepted = $this->actingAs($customer, 'sanctum')
             ->postJson("/api/v1/quotations/{$quotationId}/accept")
@@ -175,6 +192,7 @@ class OfferSelectionModeTest extends TestCase
         $this->assertSame(100.0, (float) $providerJob->json('data.total_price'));
         $this->assertSame('Fast Haul', $providerJob->json('data.provider.name'));
         $this->assertSame('+96891234567', $providerJob->json('data.provider.phone'));
+        $providerJob->assertJsonMissingPath('data.quotation.provider');
 
         $adminJob = $this->actingAs($admin, 'sanctum')
             ->getJson('/api/v1/jobs/'.$accepted->json('data.id'))

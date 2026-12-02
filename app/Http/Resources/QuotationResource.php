@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Services\TruckTypeService;
+use App\Support\Permissions;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -10,6 +11,8 @@ class QuotationResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
+        $viewer = $request->user();
+
         return [
             'id' => $this->id,
             'reference' => $this->reference,
@@ -34,7 +37,7 @@ class QuotationResource extends JsonResource
             'status' => $this->status,
             'submitted_on_behalf' => (bool) $this->submitted_on_behalf,
             'provider' => $this->when(
-                ! $request->user()?->isCustomer(),
+                $viewer?->isPlatform() && $viewer->can(Permissions::QUOTATIONS_VIEW),
                 fn () => OrganizationResource::make($this->whenLoaded('providerOrganization')),
             ),
             'shipment' => ShipmentResource::make($this->whenLoaded('shipmentRequest')),

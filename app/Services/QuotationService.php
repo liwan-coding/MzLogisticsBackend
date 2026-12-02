@@ -13,6 +13,7 @@ use App\Models\ShipmentRequest;
 use App\Models\User;
 use App\Support\AuditLogger;
 use App\Support\ListFilters;
+use App\Support\Permissions;
 use App\Support\QuotationPricing;
 use App\Support\ReferenceGenerator;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -154,14 +155,15 @@ class QuotationService
         }
 
         if (! empty($filters['search'])) {
+            $relations = ['shipmentRequest' => ['reference', 'pickup_city', 'delivery_city', 'cargo_type']];
+            if ($user->isPlatform() && $user->can(Permissions::QUOTATIONS_VIEW)) {
+                $relations['providerOrganization'] = ['name', 'name_ar'];
+            }
             ListFilters::search(
                 $query,
                 $filters['search'],
                 ['reference'],
-                [
-                    'shipmentRequest' => ['reference', 'pickup_city', 'delivery_city', 'cargo_type'],
-                    'providerOrganization' => ['name', 'name_ar'],
-                ],
+                $relations,
             );
         }
 

@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Services\TruckTypeService;
+use App\Support\Permissions;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -33,7 +34,8 @@ class PlatformOfferResource extends JsonResource
             'accepted_at' => $this->accepted_at,
         ];
 
-        if ($request->user()?->isPlatform()) {
+        $viewer = $request->user();
+        if ($viewer?->isPlatform()) {
             $this->resource->loadMissing('quotation.providerOrganization');
             $ownedByPlatform = $this->quotation?->providerOrganization?->isPlatform() === true;
             $payload['quotation_id'] = $this->quotation_id;
@@ -41,7 +43,7 @@ class PlatformOfferResource extends JsonResource
             $payload['margin_amount'] = $this->margin_amount;
             $payload['owned_by_platform'] = $ownedByPlatform;
             $payload['additional_costs'] = $this->quotation?->additional_costs;
-            if (! $ownedByPlatform && $this->quotation?->providerOrganization) {
+            if ($viewer->can(Permissions::QUOTATIONS_VIEW) && ! $ownedByPlatform && $this->quotation?->providerOrganization) {
                 $payload['provider'] = OrganizationResource::make($this->quotation->providerOrganization);
             }
         }
