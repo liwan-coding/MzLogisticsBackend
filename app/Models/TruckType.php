@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'is_active',
     'is_system',
     'sort_order',
+    'image_path',
 ])]
 class TruckType extends Model
 {

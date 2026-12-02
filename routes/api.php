@@ -29,6 +29,9 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function (): void {
     Route::get('/catalog', CatalogController::class);
+    Route::get('/truck-type-photos/{filename}', [TruckTypeController::class, 'photo'])
+        ->where('filename', '[a-f0-9-]{36}\.(png|jpg)')
+        ->name('truck-types.photo');
 
     Route::get('/payments/success', [PaymentController::class, 'success'])->name('payment.success');
     Route::get('/payments/cancel', [PaymentController::class, 'cancel'])->name('payment.cancel');
