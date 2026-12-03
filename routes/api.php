@@ -69,6 +69,7 @@ Route::prefix('v1')->group(function (): void {
         Route::post('/shipments/{shipment}/publish', [ShipmentController::class, 'publish']);
         Route::post('/shipments/{shipment}/cancel', [ShipmentController::class, 'cancel']);
         Route::post('/shipments/{shipment}/quotations/on-behalf', [QuotationController::class, 'storeOnBehalf']);
+        Route::post('/shipments/{shipment}/quotations/movex', [QuotationController::class, 'storePlatformQuotation']);
         Route::post('/shipments/{shipment}/quotations', [QuotationController::class, 'store']);
 
         Route::get('/quotations', [QuotationController::class, 'index']);

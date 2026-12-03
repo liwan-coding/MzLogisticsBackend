@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\StorePlatformQuotationRequest;
 use App\Http\Requests\StoreQuotationOnBehalfRequest;
 use App\Http\Requests\StoreQuotationRequest;
 use App\Http\Resources\JobResource;
@@ -51,6 +52,14 @@ class QuotationController extends Controller
             'Quotation submitted on behalf of the provider.',
             201,
         );
+    }
+
+    public function storePlatformQuotation(StorePlatformQuotationRequest $request, ShipmentRequest $shipment): JsonResponse
+    {
+        $this->authorize('view', $shipment);
+        $quotation = $this->quotations->submitForPlatformFleet($request->user(), $shipment, $request->validated());
+
+        return ApiResponse::success(QuotationResource::make($quotation), 'MoveX quotation submitted.', 201);
     }
 
     public function show(Quotation $quotation): JsonResponse

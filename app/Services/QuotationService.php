@@ -17,6 +17,7 @@ use App\Support\Permissions;
 use App\Support\QuotationPricing;
 use App\Support\ReferenceGenerator;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class QuotationService
@@ -112,7 +113,57 @@ class QuotationService
         return $quotation->fresh(['providerOrganization', 'shipmentRequest']);
     }
 
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    public function submitForPlatformFleet(User $user, ShipmentRequest $shipment, array $payload): Quotation
+    {
+        return DB::transaction(function () use ($user, $shipment, $payload): Quotation {
+            $shipment = ShipmentRequest::query()->whereKey($shipment->id)->lockForUpdate()->firstOrFail();
+            if ($shipment->status !== ShipmentStatus::Published || $shipment->offer_selection_mode !== OfferSelectionMode::Customer) {
+                throw ValidationException::withMessages([
+                    'shipment' => ['MoveX quotations can only be submitted on published requests using customer selection.'],
+                ]);
+            }
+
+            $keys = ['shipment_request_id' => $shipment->id, 'provider_organization_id' => Organization::platform()->id];
+            $existing = Quotation::query()->where($keys)->first();
+            if ($existing && $existing->status !== QuotationStatus::Withdrawn) {
+                throw ValidationException::withMessages([
+                    'quotation' => ['Withdraw the existing MoveX quotation before submitting a new one.'],
+                ]);
+            }
+
+            $quotation = Quotation::query()->updateOrCreate(
+                $keys,
+                $this->quotationValues($user, $shipment, $payload, $existing, false),
+            );
+            AuditLogger::record('quotation.submitted', $quotation, [], $quotation->toArray(), $user);
+            $this->notifier->quotationSubmitted($quotation, $user);
+
+            return $quotation->fresh(['providerOrganization', 'shipmentRequest']);
+        }, 3);
+    }
+
     public function withdraw(User $user, Quotation $quotation): Quotation
+    {
+        if ($user->isPlatform() && $quotation->providerOrganization?->isPlatform()) {
+            return DB::transaction(function () use ($user, $quotation): Quotation {
+                $quotation = Quotation::query()->whereKey($quotation->id)->lockForUpdate()->firstOrFail();
+                if ($quotation->payment()->exists()) {
+                    throw ValidationException::withMessages([
+                        'quotation' => ['This quotation cannot be withdrawn after checkout has started.'],
+                    ]);
+                }
+
+                return $this->withdrawSubmitted($user, $quotation);
+            }, 3);
+        }
+
+        return $this->withdrawSubmitted($user, $quotation);
+    }
+
+    private function withdrawSubmitted(User $user, Quotation $quotation): Quotation
     {
         if ($quotation->status !== QuotationStatus::Submitted) {
             throw ValidationException::withMessages([
@@ -131,7 +182,7 @@ class QuotationService
     public function paginateFor(User $user, array $filters = []): LengthAwarePaginator
     {
         $query = Quotation::query()
-            ->fromServiceProviders()
+            ->availableForSelection()
             ->with(['shipmentRequest.customerOrganization', 'providerOrganization'])
             ->latest();
 

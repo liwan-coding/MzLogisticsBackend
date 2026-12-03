@@ -2,6 +2,7 @@
 
 namespace App\Policies;
 
+use App\Enums\OfferSelectionMode;
 use App\Models\Quotation;
 use App\Models\User;
 use App\Support\Permissions;
@@ -44,8 +45,18 @@ class QuotationPolicy
         return $user->isPlatform() && $user->can(Permissions::QUOTATIONS_CREATE);
     }
 
+    public function createForPlatformFleet(User $user): bool
+    {
+        return $user->isPlatform() && $user->can(Permissions::QUOTATIONS_MANAGE);
+    }
+
     public function withdraw(User $user, Quotation $quotation): bool
     {
+        if ($user->isPlatform() && $quotation->providerOrganization?->isPlatform()) {
+            return $quotation->shipmentRequest?->offer_selection_mode === OfferSelectionMode::Customer
+                && $this->createForPlatformFleet($user);
+        }
+
         if ($quotation->submitted_on_behalf && $user->isPlatform()) {
             return $user->can(Permissions::QUOTATIONS_CREATE) || $user->can(Permissions::QUOTATIONS_MANAGE);
         }

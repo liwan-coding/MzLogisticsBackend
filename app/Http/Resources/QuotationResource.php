@@ -36,6 +36,10 @@ class QuotationResource extends JsonResource
             'valid_until' => $this->valid_until,
             'status' => $this->status,
             'submitted_on_behalf' => (bool) $this->submitted_on_behalf,
+            'owned_by_platform' => $this->when(
+                (bool) $viewer?->isPlatform() && $this->relationLoaded('providerOrganization'),
+                fn () => $this->providerOrganization?->isPlatform() === true,
+            ),
             'provider' => $this->when(
                 $viewer?->isPlatform() && $viewer->can(Permissions::QUOTATIONS_VIEW),
                 fn () => OrganizationResource::make($this->whenLoaded('providerOrganization')),
