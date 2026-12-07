@@ -29,6 +29,9 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function (): void {
     Route::get('/catalog', CatalogController::class);
+    Route::get('/truck-type-photos/{filename}', [TruckTypeController::class, 'photo'])
+        ->where('filename', '[a-f0-9-]{36}\.(png|jpg)')
+        ->name('truck-types.photo');
 
     Route::get('/payments/success', [PaymentController::class, 'success'])->name('payment.success');
     Route::get('/payments/cancel', [PaymentController::class, 'cancel'])->name('payment.cancel');
@@ -37,6 +40,8 @@ Route::prefix('v1')->group(function (): void {
     Route::prefix('auth')->group(function (): void {
         Route::post('/register/customer', [AuthController::class, 'registerCustomer']);
         Route::post('/register/provider', [AuthController::class, 'registerProvider']);
+        Route::post('/register/driver/code', [AuthController::class, 'requestDriverRegistrationCode'])->middleware('throttle:10,1');
+        Route::post('/register/driver/verify', [AuthController::class, 'verifyDriverRegistration'])->middleware('throttle:15,1');
         Route::post('/login', [AuthController::class, 'login']);
         Route::post('/driver/activate', [AuthController::class, 'activateDriver'])->middleware('throttle:10,1');
         Route::post('/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:5,1');
@@ -64,6 +69,7 @@ Route::prefix('v1')->group(function (): void {
         Route::post('/shipments/{shipment}/publish', [ShipmentController::class, 'publish']);
         Route::post('/shipments/{shipment}/cancel', [ShipmentController::class, 'cancel']);
         Route::post('/shipments/{shipment}/quotations/on-behalf', [QuotationController::class, 'storeOnBehalf']);
+        Route::post('/shipments/{shipment}/quotations/movex', [QuotationController::class, 'storePlatformQuotation']);
         Route::post('/shipments/{shipment}/quotations', [QuotationController::class, 'store']);
 
         Route::get('/quotations', [QuotationController::class, 'index']);
@@ -123,6 +129,7 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/drivers/import-template', [FleetController::class, 'importTemplate']);
         Route::post('/drivers/import', [FleetController::class, 'importDrivers']);
         Route::put('/drivers/{driver}', [FleetController::class, 'updateDriver']);
+        Route::patch('/drivers/{driver}/registration', [FleetController::class, 'reviewDriverRegistration']);
         Route::post('/drivers/{driver}/resend-invite', [FleetController::class, 'resendInvite']);
         Route::post('/drivers/{driver}/documents', [DocumentController::class, 'storeForDriver']);
 

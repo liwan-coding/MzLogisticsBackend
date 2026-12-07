@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\AccountType;
+use App\Enums\DriverStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\InvoiceType;
 use App\Enums\OrganizationStatus;
@@ -13,6 +14,7 @@ use App\Models\Invoice;
 use App\Models\Organization;
 use App\Models\Trip;
 use App\Models\User;
+use App\Services\DriverProvisioningService;
 use App\Support\StaffRoles;
 use Database\Seeders\PaymentMethodSeeder;
 use Database\Seeders\RolePermissionSeeder;
@@ -69,6 +71,41 @@ class TripOperationsTest extends TestCase
             ->assertJsonPath('data.trailer_plate', null)
             ->assertJsonPath('data.delivery_note_number', null)
             ->assertJsonPath('data.operations_notes', null);
+    }
+
+    public function test_pallet_trip_assignment_uses_weight_instead_of_pallet_count(): void
+    {
+        [$customer, $admin] = $this->makeActors();
+        $lightTrip = $this->acceptedPlatformTrip($customer, $admin, 2, 100, 'pallets');
+        $heavyTrip = $this->acceptedPlatformTrip($customer, $admin, 26, 10, 'pallets');
+
+        $driverId = $this->actingAs($admin, 'sanctum')->postJson('/api/v1/drivers', [
+            'name' => 'Dispatch Driver',
+            'phone' => '99331121',
+        ])->assertCreated()->json('data.driver.id');
+        $truckId = $this->postJson('/api/v1/trucks', [
+            'plate_number' => 'MX 4410',
+            'type' => TruckType::Flatbed->value,
+            'capacity_tons' => 30,
+            'trip_load_limit_tons' => 25,
+        ])->assertCreated()->json('data.id');
+        $assignment = [
+            'truck_id' => $truckId,
+            'driver_id' => $driverId,
+            'departure_time' => '10:00',
+            'driver_pay_amount' => 12,
+        ];
+
+        $this->postJson("/api/v1/trips/{$heavyTrip}/assign", $assignment)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('truck_id');
+
+        $response = $this->postJson("/api/v1/trips/{$lightTrip}/assign", $assignment)
+            ->assertOk()
+            ->assertJsonPath('data.quantity_unit', 'pallets');
+
+        $this->assertSame(100.0, (float) $response->json('data.planned_quantity'));
+        $this->assertSame(2.0, (float) $response->json('data.planned_weight_tons'));
     }
 
     public function test_platform_admin_can_advance_trip_status_on_behalf_of_the_driver(): void
@@ -151,6 +188,31 @@ class TripOperationsTest extends TestCase
             'departure_time' => '10:00',
             'driver_pay_amount' => 12,
         ])->assertOk();
+    }
+
+    public function test_platform_driver_registration_must_be_approved_before_assignment(): void
+    {
+        [$customer, $admin] = $this->makeActors();
+        $tripId = $this->acceptedPlatformTrip($customer, $admin);
+        app(DriverProvisioningService::class)->registerForReview('New driver', '+96899331132', 'Password123!', 'en');
+        $driver = User::query()->where('phone', '+96899331132')->sole();
+        $driver->driverProfile->update(['status' => DriverStatus::Available]);
+        $truckId = $this->actingAs($admin, 'sanctum')->postJson('/api/v1/trucks', [
+            'plate_number' => 'MX 4426',
+            'type' => TruckType::Flatbed->value,
+            'capacity_tons' => 40,
+        ])->assertCreated()->json('data.id');
+
+        $assignment = [
+            'truck_id' => $truckId,
+            'driver_id' => $driver->id,
+            'departure_time' => '10:00',
+            'driver_pay_amount' => 12,
+        ];
+        $this->postJson("/api/v1/trips/{$tripId}/assign", $assignment)
+            ->assertUnprocessable()->assertJsonValidationErrors('driver_id');
+        $this->patchJson('/api/v1/drivers/'.$driver->id.'/registration', ['decision' => 'approved'])->assertOk();
+        $this->postJson("/api/v1/trips/{$tripId}/assign", $assignment)->assertOk();
     }
 
     public function test_cancelled_trip_rejects_operation_log_edits(): void
@@ -264,7 +326,7 @@ class TripOperationsTest extends TestCase
         return [$customer, $admin];
     }
 
-    private function acceptedPlatformTrip(User $customer, User $admin): int
+    private function acceptedPlatformTrip(User $customer, User $admin, float $weight = 20, float $quantity = 20, string $unit = 'tons'): int
     {
         $this->actingAs($admin, 'sanctum')->putJson('/api/v1/settings/offer-selection', [
             'offer_selection_mode' => 'admin',
@@ -273,8 +335,9 @@ class TripOperationsTest extends TestCase
         $shipmentId = $this->actingAs($customer, 'sanctum')->postJson('/api/v1/shipments', [
             'cargo_type' => 'Cement',
             'truck_type' => 'flatbed',
-            'weight_tons' => 20,
-            'quantity' => 20,
+            'weight_tons' => $weight,
+            'quantity' => $quantity,
+            'quantity_unit' => $unit,
             'pickup_address' => 'Sohar Port',
             'pickup_city' => 'Sohar',
             'delivery_address' => 'Nizwa',
@@ -289,7 +352,7 @@ class TripOperationsTest extends TestCase
             'truck_type' => TruckType::Flatbed->value,
             'truck_capacity_tons' => 30,
             'trip_count' => 1,
-            'quantity_per_trip' => 20,
+            'quantity_per_trip' => $quantity,
             'duration_days' => 1,
             'transport_start_date' => now()->addDay()->toDateString(),
         ])->assertCreated()->json('data.id');

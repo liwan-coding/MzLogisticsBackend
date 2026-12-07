@@ -40,7 +40,7 @@ class ShipmentController extends Controller
         return ApiResponse::success(
             ShipmentResource::make($shipment->load([
                 'customerOrganization',
-                'quotations' => fn ($query) => $query->fromServiceProviders()->with('providerOrganization'),
+                'quotations' => fn ($query) => $query->availableForSelection()->with('providerOrganization'),
                 'activePlatformOffer.quotation.providerOrganization',
             ]))
         );
