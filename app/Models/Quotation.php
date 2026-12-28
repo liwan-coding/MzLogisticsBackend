@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\OfferSelectionMode;
 use App\Enums\OrganizationType;
 use App\Enums\PricingBasis;
 use App\Enums\QuotationStatus;
@@ -65,12 +66,15 @@ class Quotation extends Model
         return $this->belongsTo(Organization::class, 'provider_organization_id');
     }
 
-    public function scopeFromServiceProviders(Builder $query): Builder
+    public function scopeAvailableForSelection(Builder $query): Builder
     {
-        return $query->whereHas(
-            'providerOrganization',
-            fn (Builder $organization) => $organization->where('type', OrganizationType::Provider),
-        );
+        return $query->where(function (Builder $query): void {
+            $query->whereHas('providerOrganization', fn (Builder $org) => $org->where('type', OrganizationType::Provider))
+                ->orWhere(function (Builder $query): void {
+                    $query->whereHas('providerOrganization', fn (Builder $org) => $org->where('type', OrganizationType::Platform))
+                        ->whereHas('shipmentRequest', fn (Builder $shipment) => $shipment->where('offer_selection_mode', OfferSelectionMode::Customer));
+                });
+        });
     }
 
     public function creator(): BelongsTo

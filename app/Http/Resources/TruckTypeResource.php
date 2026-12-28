@@ -18,6 +18,9 @@ class TruckTypeResource extends JsonResource
             'name' => $this->name,
             'name_ar' => $this->name_ar,
             'label' => $this->localizedName(),
+            'image_url' => $this->image_path
+                ? route('truck-types.photo', ['filename' => basename($this->image_path)])
+                : null,
             'is_active' => $this->is_active,
             'is_system' => $this->is_system,
             'is_platform' => $this->isPlatform(),

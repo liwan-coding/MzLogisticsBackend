@@ -3,12 +3,17 @@
 namespace App\Services;
 
 use App\Contracts\DriverInviteSender;
+use App\Enums\DriverRegistrationStatus;
 use App\Enums\DriverStatus;
 use App\Enums\UserType;
 use App\Models\DriverActivationToken;
 use App\Models\DriverProfile;
+use App\Models\Organization;
 use App\Models\User;
 use App\Support\PhoneNumber;
+use Closure;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -32,6 +37,11 @@ class DriverProvisioningService
             ]);
         }
 
+        return $this->withPhoneLock($phone, fn () => $this->provisionForPhone($actor, $payload, $phone));
+    }
+
+    private function provisionForPhone(User $actor, array $payload, string $phone): array
+    {
         $this->assertPhoneAvailable($phone);
 
         $email = filled($payload['email'] ?? null)
@@ -100,6 +110,11 @@ class DriverProvisioningService
             ]);
         }
 
+        return $this->withPhoneLock($phone, fn () => $this->updateForPhone($actor, $driver, $payload, $phone));
+    }
+
+    private function updateForPhone(User $actor, User $driver, array $payload, string $phone): User
+    {
         $this->assertPhoneAvailable($phone, $driver->id);
 
         $emailInput = trim((string) ($payload['email'] ?? ''));
@@ -114,7 +129,16 @@ class DriverProvisioningService
         }
 
         return DB::transaction(function () use ($actor, $driver, $payload, $phone, $email) {
+            $driver = User::query()->lockForUpdate()->findOrFail($driver->id);
+            $profile = $driver->driverProfile ?? new DriverProfile([
+                'user_id' => $driver->id,
+                'organization_id' => $driver->organization_id,
+                'status' => DriverStatus::Available,
+            ]);
             $phoneChanged = $driver->phone !== $phone;
+            if ($phoneChanged && $profile->requiresRegistrationApproval()) {
+                throw ValidationException::withMessages(['phone' => ['The verified number cannot be changed during registration review.']]);
+            }
             $driver->fill([
                 'name' => $payload['name'],
                 'email' => $email,
@@ -128,15 +152,12 @@ class DriverProvisioningService
                     ->update(['used_at' => now()]);
             }
 
-            $profile = $driver->driverProfile ?? new DriverProfile([
-                'user_id' => $driver->id,
-                'organization_id' => $driver->organization_id,
-                'status' => DriverStatus::Available,
-            ]);
             $profileData = [
                 'license_number' => filled($payload['license_number'] ?? null) ? $payload['license_number'] : null,
                 'license_expires_at' => filled($payload['license_expires_at'] ?? null) ? $payload['license_expires_at'] : null,
-                'status' => $payload['status'] ?? $profile->status ?? DriverStatus::Available,
+                'status' => $profile->requiresRegistrationApproval()
+                    ? DriverStatus::Inactive
+                    : ($payload['status'] ?? $profile->status ?? DriverStatus::Available),
             ];
             if (array_key_exists('civil_id', $payload)) {
                 $profileData['civil_id'] = $this->normalizeCivilId($payload['civil_id'], $profile->id);
@@ -148,6 +169,66 @@ class DriverProvisioningService
 
             return $driver->refresh()->load('driverProfile');
         });
+    }
+
+    public function registerForReview(string $name, string $phone, string $password, string $locale): void
+    {
+        $this->withPhoneLock($phone, function () use ($name, $phone, $password, $locale): void {
+            $this->assertPhoneAvailable($phone, locale: $locale);
+
+            DB::transaction(function () use ($name, $phone, $password, $locale): void {
+                $driver = User::query()->create([
+                    'name' => $name,
+                    'email' => $this->technicalEmail($phone),
+                    'phone' => $phone,
+                    'password' => $password,
+                    'locale' => $locale,
+                    'user_type' => UserType::Driver,
+                    'organization_id' => Organization::platform()->id,
+                    'is_active' => false,
+                    'must_set_password' => false,
+                ]);
+                $driver->assignRole('Driver');
+                DriverProfile::query()->create([
+                    'user_id' => $driver->id,
+                    'organization_id' => $driver->organization_id,
+                    'status' => DriverStatus::Inactive,
+                    'registration_status' => DriverRegistrationStatus::Pending,
+                ]);
+            });
+        });
+    }
+
+    public function reviewRegistration(User $actor, User $driver, DriverRegistrationStatus $decision): User
+    {
+        abort_unless($actor->isPlatform(), 403);
+        abort_unless($driver->isDriver() && (int) $driver->organization_id === $actor->fleetOrganizationId(), 404);
+
+        return DB::transaction(function () use ($driver, $decision): User {
+            $driver = User::query()->lockForUpdate()->findOrFail($driver->id);
+            $profile = $driver->driverProfile;
+            if ($profile?->registration_status !== DriverRegistrationStatus::Pending) {
+                throw ValidationException::withMessages(['decision' => ['Only pending registrations can be reviewed.']]);
+            }
+
+            $approved = $decision === DriverRegistrationStatus::Approved;
+            $profile->update([
+                'registration_status' => $decision,
+                'status' => $approved ? DriverStatus::Available : DriverStatus::Inactive,
+            ]);
+            $driver->forceFill(['is_active' => $approved])->save();
+
+            return $driver->refresh()->load('driverProfile');
+        });
+    }
+
+    private function withPhoneLock(string $phone, Closure $callback): mixed
+    {
+        try {
+            return Cache::lock('driver-phone:'.hash('sha256', $phone), 30)->block(3, $callback);
+        } catch (LockTimeoutException) {
+            throw ValidationException::withMessages(['phone' => ['This number is being processed. Try again shortly.']]);
+        }
     }
 
     /**
@@ -261,7 +342,7 @@ class DriverProvisioningService
         return round((float) $payload['trip_rate'], 3);
     }
 
-    private function assertPhoneAvailable(string $phone, ?int $ignoreUserId = null): void
+    public function assertPhoneAvailable(string $phone, ?int $ignoreUserId = null, ?string $locale = null): void
     {
         $exists = User::query()
             ->where('user_type', UserType::Driver)
@@ -271,7 +352,9 @@ class DriverProvisioningService
 
         if ($exists) {
             throw ValidationException::withMessages([
-                'phone' => ['A driver with this phone number already exists.'],
+                'phone' => [$locale
+                    ? __('driver_registration.duplicate', [], $locale)
+                    : 'A driver with this phone number already exists.'],
             ]);
         }
     }

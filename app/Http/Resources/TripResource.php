@@ -34,6 +34,8 @@ class TripResource extends JsonResource
             'otp_code' => $this->when($canSeeOtp, $this->otp_code),
             'assigned_at' => $this->assigned_at,
             'planned_service_date' => $this->plannedServiceDate(),
+            'quantity_unit' => $this->quantityUnit()->value,
+            'planned_weight_tons' => $this->plannedWeightTons(),
             'scheduled_departure_at' => $this->scheduled_departure_at,
             'arrived_pickup_at' => $this->arrived_pickup_at,
             'loaded_at' => $this->loaded_at,

@@ -12,10 +12,25 @@ use App\Support\ApiResponse;
 use App\Support\Permissions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class TruckTypeController extends Controller
 {
     public function __construct(private readonly TruckTypeService $truckTypes) {}
+
+    public function photo(string $filename): StreamedResponse
+    {
+        $disk = Storage::disk('public');
+        $path = 'truck-types/'.$filename;
+        abort_unless($disk->exists($path), 404);
+
+        return $disk->response($path, null, [
+            'Content-Type' => str_ends_with($filename, '.png') ? 'image/png' : 'image/jpeg',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'public, max-age=86400',
+        ]);
+    }
 
     public function index(Request $request): JsonResponse
     {

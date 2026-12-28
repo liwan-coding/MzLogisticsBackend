@@ -12,7 +12,7 @@ class JobResource extends JsonResource
     public function toArray(Request $request): array
     {
         $viewer = $request->user();
-        $concealProvider = $this->concealsProviderIdentity($viewer);
+        $hideAdminQuotation = $this->hidesAdminQuotation($viewer);
         $price = $viewer?->isProvider() && $this->provider_price !== null
             ? $this->provider_price
             : $this->total_price;
@@ -52,13 +52,13 @@ class JobResource extends JsonResource
                 fn () => OrganizationResource::make($this->whenLoaded('customerOrganization')),
             ),
             'provider' => $this->when(
-                ! $concealProvider,
+                ! $viewer?->isCustomer(),
                 fn () => OrganizationResource::make($this->whenLoaded('providerOrganization')),
             ),
             'shipment' => ShipmentResource::make($this->whenLoaded('shipmentRequest')),
             'quotation' => $this->when(
                 $this->relationLoaded('quotation')
-                    && ! $concealProvider
+                    && ! $hideAdminQuotation
                     && ! ($viewer?->isCustomer() && $this->provider_price !== null),
                 fn () => QuotationResource::make($this->quotation),
             ),
@@ -81,9 +81,9 @@ class JobResource extends JsonResource
         ];
     }
 
-    private function concealsProviderIdentity(mixed $viewer): bool
+    private function hidesAdminQuotation(mixed $viewer): bool
     {
-        if (! $viewer?->isCustomer() || ! $this->relationLoaded('providerOrganization')) {
+        if (! $viewer?->isCustomer() || ! $this->relationLoaded('quotation')) {
             return false;
         }
 

@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Services\TruckTypeService;
+use App\Support\Permissions;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -10,6 +11,8 @@ class QuotationResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
+        $viewer = $request->user();
+
         return [
             'id' => $this->id,
             'reference' => $this->reference,
@@ -33,23 +36,16 @@ class QuotationResource extends JsonResource
             'valid_until' => $this->valid_until,
             'status' => $this->status,
             'submitted_on_behalf' => (bool) $this->submitted_on_behalf,
+            'owned_by_platform' => $this->when(
+                (bool) $viewer?->isPlatform() && $this->relationLoaded('providerOrganization'),
+                fn () => $this->providerOrganization?->isPlatform() === true,
+            ),
             'provider' => $this->when(
-                ! $this->concealsProviderIdentity($request),
+                $viewer?->isPlatform() && $viewer->can(Permissions::QUOTATIONS_VIEW),
                 fn () => OrganizationResource::make($this->whenLoaded('providerOrganization')),
             ),
             'shipment' => ShipmentResource::make($this->whenLoaded('shipmentRequest')),
             'created_at' => $this->created_at,
         ];
-    }
-
-    private function concealsProviderIdentity(Request $request): bool
-    {
-        if (! $request->user()?->isCustomer() || ! $this->relationLoaded('providerOrganization')) {
-            return false;
-        }
-
-        $this->resource->loadMissing('shipmentRequest');
-
-        return (bool) $this->shipmentRequest?->usesAdminOfferSelection();
     }
 }

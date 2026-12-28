@@ -17,6 +17,7 @@ class LoginRequest extends FormRequest
             'email' => ['required_without:login', 'nullable', 'string', 'max:190'],
             'login' => ['required_without:email', 'nullable', 'string', 'max:190'],
             'password' => ['required', 'string'],
+            'driver_only' => ['sometimes', 'boolean'],
         ];
     }
 

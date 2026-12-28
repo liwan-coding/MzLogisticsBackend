@@ -113,7 +113,7 @@ class ShipmentService
         $query = ShipmentRequest::query()
             ->with([
                 'customerOrganization',
-                'quotations' => fn ($query) => $query->fromServiceProviders()->with('providerOrganization'),
+                'quotations' => fn ($query) => $query->availableForSelection()->with('providerOrganization'),
                 'activePlatformOffer.quotation.providerOrganization',
             ])
             ->latest();

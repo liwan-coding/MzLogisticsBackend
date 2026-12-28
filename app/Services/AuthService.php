@@ -148,13 +148,20 @@ class AuthService
     /**
      * @return array{user: User, token: string}
      */
-    public function login(string $identifier, string $password): array
+    public function login(string $identifier, string $password, bool $driverOnly = false): array
     {
-        $user = $this->findByLogin($identifier);
+        $user = $this->findByLogin($identifier, $driverOnly);
 
         if (! $user || ! Hash::check($password, $user->password)) {
             throw ValidationException::withMessages([
                 'email' => ['The provided credentials are incorrect.'],
+            ]);
+        }
+
+        if ($user->isDriver() && $user->driverProfile?->requiresRegistrationApproval()) {
+            $status = $user->driverProfile->registration_status->value;
+            throw ValidationException::withMessages([
+                'registration_'.$status => [__('driver_registration.'.$status, [], $user->locale)],
             ]);
         }
 
@@ -261,26 +268,24 @@ class AuthService
         return $outcome;
     }
 
-    private function findByLogin(string $identifier): ?User
+    private function findByLogin(string $identifier, bool $driverOnly): ?User
     {
         $identifier = trim($identifier);
         if ($identifier === '') {
             return null;
         }
 
-        if (str_contains($identifier, '@')) {
-            return User::query()->where('email', $identifier)->first();
-        }
+        $users = User::query()->when($driverOnly, fn ($query) => $query->where('user_type', UserType::Driver));
 
-        $phone = PhoneNumber::normalize($identifier);
+        $phone = str_contains($identifier, '@') ? null : PhoneNumber::normalize($identifier);
         if ($phone !== null) {
-            $user = User::query()->where('phone', $phone)->first();
+            $user = (clone $users)->where('phone', $phone)->first();
             if ($user) {
                 return $user;
             }
         }
 
-        return User::query()->where('email', $identifier)->first();
+        return $users->where('email', $identifier)->first();
     }
 
     public function logout(User $user): void

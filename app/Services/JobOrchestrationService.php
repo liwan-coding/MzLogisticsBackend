@@ -707,13 +707,15 @@ class JobOrchestrationService
 
         if ($terms->isPerTrip() && $job->trips->isNotEmpty()) {
             $weights = $job->trips->map(fn (Trip $trip) => (float) $trip->planned_quantity)->all();
-            $slices = $offer
-                ? $this->markupSlices((float) $offer->customer_price, (float) $offer->provider_price, $weights)
-                : BillingAllocator::split(
+            $slices = match (true) {
+                $offer !== null => $this->markupSlices((float) $offer->customer_price, (float) $offer->provider_price, $weights),
+                $quotation->providerOrganization?->isPlatform() === true => $this->markupSlices($amounts['amount'], 0.0, $weights),
+                default => BillingAllocator::split(
                     (float) $quotation->total_price,
                     $quotation->providerOrganization->commissionRate(),
                     $weights,
-                );
+                ),
+            };
 
             foreach ($job->trips as $index => $trip) {
                 $slice = $slices[$index];
@@ -897,6 +899,9 @@ class JobOrchestrationService
         }
 
         $amount = $invoice ? (float) $invoice->amount : (float) $quotation->total_price;
+        if ($quotation->providerOrganization?->isPlatform()) {
+            return ['amount' => $amount, 'commission_amount' => $amount, 'provider_amount' => 0.0];
+        }
         $commission = round($amount * $quotation->providerOrganization->commissionRate(), 3);
 
         return [

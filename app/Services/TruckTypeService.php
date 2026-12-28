@@ -7,9 +7,15 @@ use App\Models\ShipmentRequest;
 use App\Models\Truck;
 use App\Models\TruckType;
 use App\Models\User;
+use App\Support\StaffRoles;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
+use Throwable;
 
 class TruckTypeService
 {
@@ -93,7 +99,7 @@ class TruckTypeService
     }
 
     /**
-     * @param  array{code: string, name: string, name_ar: string, is_active?: bool, sort_order?: int}  $data
+     * @param  array{code: string, name: string, name_ar: string, is_active?: bool, sort_order?: int, photo?: UploadedFile}  $data
      */
     public function create(User $user, array $data): TruckType
     {
@@ -101,22 +107,31 @@ class TruckTypeService
             abort(403);
         }
 
-        $type = TruckType::query()->create([
-            'organization_id' => $user->isPlatform() ? null : $user->organization_id,
-            'code' => Str::slug($data['code'], '_'),
-            'name' => $data['name'],
-            'name_ar' => $data['name_ar'],
-            'is_active' => $data['is_active'] ?? true,
-            'is_system' => false,
-            'sort_order' => $data['sort_order'] ?? ((int) TruckType::query()->max('sort_order') + 1),
-        ]);
+        $imagePath = isset($data['photo']) ? $this->storePhoto($data['photo']) : null;
+
+        try {
+            $type = TruckType::query()->create([
+                'organization_id' => $user->isPlatform() ? null : $user->organization_id,
+                'code' => Str::slug($data['code'], '_'),
+                'name' => $data['name'],
+                'name_ar' => $data['name_ar'],
+                'is_active' => $data['is_active'] ?? true,
+                'is_system' => false,
+                'sort_order' => $data['sort_order'] ?? ((int) TruckType::query()->max('sort_order') + 1),
+                'image_path' => $imagePath,
+            ]);
+        } catch (Throwable $exception) {
+            $this->deletePhoto($imagePath);
+
+            throw $exception;
+        }
         $this->byCode = null;
 
         return $type;
     }
 
     /**
-     * @param  array{name?: string, name_ar?: string, is_active?: bool, sort_order?: int, code?: string}  $data
+     * @param  array{name?: string, name_ar?: string, is_active?: bool, sort_order?: int, code?: string, photo?: UploadedFile, remove_photo?: bool}  $data
      */
     public function update(User $user, TruckType $type, array $data): TruckType
     {
@@ -130,10 +145,32 @@ class TruckTypeService
             $data['code'] = Str::slug($data['code'], '_');
         }
 
-        $type->fill($data)->save();
+        $imagePath = isset($data['photo']) ? $this->storePhoto($data['photo']) : null;
+        $changesPhoto = $imagePath !== null || ($data['remove_photo'] ?? false);
+        unset($data['photo'], $data['remove_photo']);
+
+        try {
+            [$type, $previousPath] = DB::transaction(function () use ($type, $data, $changesPhoto, $imagePath): array {
+                $locked = TruckType::query()->lockForUpdate()->findOrFail($type->id);
+                $previousPath = $changesPhoto ? $locked->image_path : null;
+                $locked->fill($data);
+                if ($changesPhoto) {
+                    $locked->image_path = $imagePath;
+                }
+                $locked->save();
+
+                return [$locked, $previousPath];
+            });
+        } catch (Throwable $exception) {
+            $this->deletePhoto($imagePath);
+
+            throw $exception;
+        }
+
+        $this->deletePhoto($previousPath);
         $this->byCode = null;
 
-        return $type->fresh();
+        return $type;
     }
 
     public function delete(User $user, TruckType $type): void
@@ -152,8 +189,35 @@ class TruckTypeService
             ]);
         }
 
-        $type->delete();
+        $imagePath = DB::transaction(function () use ($user, $type): ?string {
+            $locked = TruckType::query()->lockForUpdate()->findOrFail($type->id);
+            abort_if($locked->image_path && ! $user->hasRole(StaffRoles::SUPER_ADMIN), 403);
+            $locked->delete();
+
+            return $locked->image_path;
+        });
+        $this->deletePhoto($imagePath);
         $this->byCode = null;
+    }
+
+    private function storePhoto(UploadedFile $photo): string
+    {
+        $image = getimagesize($photo->getPathname());
+        $extension = $image[2] === IMAGETYPE_PNG ? 'png' : 'jpg';
+        $path = $photo->storeAs('truck-types', Str::uuid().'.'.$extension, 'public');
+
+        if ($path === false) {
+            throw new RuntimeException('Unable to store the truck type photo.');
+        }
+
+        return $path;
+    }
+
+    private function deletePhoto(?string $path): void
+    {
+        if ($path !== null) {
+            Storage::disk('public')->delete($path);
+        }
     }
 
     public function label(?string $code): ?string

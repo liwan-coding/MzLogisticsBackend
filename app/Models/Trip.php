@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\InvoiceType;
+use App\Enums\QuantityUnit;
 use App\Enums\TripStatus;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
@@ -111,6 +112,25 @@ class Trip extends Model
     public function customerInvoice(): HasOne
     {
         return $this->hasOne(Invoice::class)->where('type', InvoiceType::Customer);
+    }
+
+    public function quantityUnit(): QuantityUnit
+    {
+        return QuantityUnit::normalize($this->transportJob?->shipmentRequest?->quantity_unit);
+    }
+
+    public function plannedWeightTons(): ?float
+    {
+        $planned = (float) $this->planned_quantity;
+        if ($this->quantityUnit() === QuantityUnit::Tons) {
+            return $planned;
+        }
+
+        $shipment = $this->transportJob->shipmentRequest;
+        $quantity = (float) $shipment->quantity;
+        $weight = (float) $shipment->weight_tons;
+
+        return $quantity > 0 && $weight > 0 ? $weight * $planned / $quantity : null;
     }
 
     public function plannedServiceDate(): ?string
